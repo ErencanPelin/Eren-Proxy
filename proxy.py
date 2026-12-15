@@ -143,7 +143,7 @@ while True:
             finally:
                 connection.settimeout(CLIENT_TIMEOUT)
 
-            if time.monotonic() > deadline:
+            if time.monotonic() >= deadline:
                 raise RequestTimeout("Header deadline exceeded")
 
             if not chunk:
@@ -200,6 +200,7 @@ while True:
             )
 
         has_transfer_encoding = False
+        has_content_length = False
 
         if transfer_encodings:
             codings = [
@@ -253,39 +254,6 @@ while True:
                     raise ValueError("Incomplete request body")
 
                 body += chunk
-
-        if len(content_lengths) > 1:
-            raise ValueError("Duplicate Content-Length headers")
-
-        has_content_length = bool(content_lengths)
-
-        if has_content_length:
-            raw_length = content_lengths[0]
-
-            if not raw_length.isascii() or not raw_length.isdecimal():
-                raise ValueError("Invalid Content-Length")
-
-            content_length = int(raw_length)
-        else:
-            content_length = 0
-
-        if content_length > MAX_BODY_SIZE:
-            raise ValueError("Request body too large")
-
-        # 5. Read any remaining body bytes
-        if len(body) > content_length:
-            raise ValueError("Unexpected data after request body")
-
-        while len(body) < content_length:
-            chunk = receive_client_data(
-                connection,
-                min(4096, content_length - len(body))
-            )
-
-            if not chunk:
-                raise ValueError("Incomplete request body")
-
-            body += chunk
 
         print(f"Received body: {len(body)} bytes")
 
