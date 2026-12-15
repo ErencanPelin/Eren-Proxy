@@ -1,3 +1,4 @@
+import time
 import socket
 from urllib.parse import urlsplit
 
@@ -5,6 +6,7 @@ HOST = "10.77.0.1"
 PORT = 8080
 MAX_BODY_SIZE = 1024 * 1024  # 1 MB
 CLIENT_TIMEOUT = 10  # seconds
+HEADER_DEADLINE = 15
 
 server = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
 server.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
@@ -125,10 +127,24 @@ while True:
         connection.settimeout(CLIENT_TIMEOUT)
 
         # 1. Read the complete HTTP request headers
+        deadline = time.monotonic() + HEADER_DEADLINE
         request_data = b""
 
         while b"\r\n\r\n" not in request_data:
-            chunk = receive_client_data(connection, 4096)
+            remaining = deadline - time.monotonic()
+
+            if remaining <= 0:
+                raise RequestTimeout("Header deadline exceeded")
+
+            connection.settimeout(min(CLIENT_TIMEOUT, remaining))
+
+            try:            
+                chunk = receive_client_data(connection, 4096)
+            finally:
+                connection.settimeout(CLIENT_TIMEOUT)
+
+            if time.monotonic() > deadline:
+                raise RequestTimeout("Header deadline exceeded")
 
             if not chunk:
                 break
