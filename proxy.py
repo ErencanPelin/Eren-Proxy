@@ -1,7 +1,9 @@
 import time
 import socket
+from http import HTTPStatus
 from urllib.parse import urlsplit
 
+HTTP_VERSION = "HTTP/1.1"
 HOST = "10.77.0.1"
 PORT = 8080
 MAX_BODY_SIZE = 1024 * 1024  # 1 MB
@@ -236,7 +238,7 @@ def handle_client(connection, address):
 
         # 8. Reconstruct the HTTP request
         forwarded_headers = [
-            f"{method} {path} HTTP/1.1",
+            f"{method} {path} {HTTP_VERSION}",
             f"Host: {host}:{port}"
         ]
 
@@ -296,51 +298,33 @@ def handle_client(connection, address):
 
         try:
             connection.sendall(
-                b"HTTP/1.1 408 Request Timeout\r\n"
-                b"Content-Length: 0\r\n"
-                b"Connection: close\r\n\r\n"
+                build_error_response(HTTPStatus.REQUEST_TIMEOUT)
             )
         except OSError:
             pass
     except NotImplementedError as exc:
         print(f"Not implemented: {exc}")
-        body = b"Method or feature not supported"
 
         connection.sendall(
-            b"HTTP/1.1 501 Not Implemented\r\n"
-            + f"Content-Length: {len(body)}\r\n".encode()
-            + b"Connection: close\r\n\r\n"
-            + body
+            build_error_response(HTTPStatus.NOT_IMPLEMENTED, b"Method or feature not supported")
         )
     except PermissionError as exc:
         print(f"Blocked: {exc}")
-        body = str(exc).encode()
         connection.sendall(
-            b"HTTP/1.1 403 Forbidden\r\n"
-            + f"Content-Length: {len(body)}\r\n".encode()
-            + b"Connection: close\r\n\r\n"
-            + body
+            build_error_response(HTTPStatus.FORBIDDEN, b"Forbidden")
         )
     except ValueError as exc:
         print(f"Invalid request: {exc}")
-        body = b"Bad request"
 
         connection.sendall(
-            b"HTTP/1.1 400 Bad Request\r\n"
-            + f"Content-Length: {len(body)}\r\n".encode()
-            + b"Connection: close\r\n\r\n"
-            + body
+            build_error_response(HTTPStatus.BAD_REQUEST, b"Bad request")
         )
 
     except OSError as exc:
         print(f"Proxy error: {exc}")
-        body = b"Upstream server error"
 
         connection.sendall(
-            b"HTTP/1.1 502 Bad Gateway\r\n"
-            + f"Content-Length: {len(body)}\r\n".encode()
-            + b"Connection: close\r\n\r\n"
-            + body
+            build_error_response(HTTPStatus.BAD_GATEWAY, b"Upstream server error")
         )
     finally:
         connection.close()
@@ -389,8 +373,8 @@ def parse_request_headers(header_data):
     method, target, version = lines[0].split(" ", 2)
 
     if method not in ALLOWED_METHODS:
-        raise ValueError(f"Method {method} is not supported")
-
+        raise NotImplementedError(f"Method {method} is not supported")
+    
     headers = []
 
     for line in lines[1:]:
@@ -402,6 +386,16 @@ def parse_request_headers(header_data):
         headers.append((name.strip(), value.strip()))
 
     return method, target, version, headers
+
+
+def build_error_response(status: HTTPStatus, body: bytes = b"") -> bytes:
+    headers = EOL_EXPRESSION.join([
+        f"{HTTP_VERSION} {status.value} {status.phrase}",
+        f"Content-Length: {len(body)}",
+        "Connection: close",
+    ])
+
+    return headers.encode("ascii") + EOH_EXPRESSION + body
 
 
 def main():

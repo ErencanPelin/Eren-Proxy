@@ -1,8 +1,9 @@
 import socket
 import unittest
 from unittest.mock import Mock
+from http import HTTPStatus
 
-from proxy import handle_client, parse_request_headers, read_headers
+from proxy import handle_client, parse_request_headers, read_headers, build_error_response
 
 
 class ProxyTests(unittest.TestCase):
@@ -28,6 +29,10 @@ class ProxyTests(unittest.TestCase):
 
         self.assertTrue(
             response.startswith(b"HTTP/1.1 403 ")
+        )
+        self.assertEqual(
+            response.split(b"\r\n\r\n", 1)[1],
+            b"Forbidden"
         )
 
     def test_incomplete_body(self):
@@ -91,3 +96,14 @@ class HeaderTests(unittest.TestCase):
                 ]
             )
         )
+
+class ErrorResponseTests(unittest.TestCase):
+    def test_utf8_length(self):
+        response = build_error_response(HTTPStatus.BAD_REQUEST, "café".encode())
+
+        self.assertEqual(response, (
+            b"HTTP/1.1 400 Bad Request\r\n"
+            b"Content-Length: 5\r\n"
+            b"Connection: close\r\n\r\n"
+            b"caf\xc3\xa9"
+        ))
