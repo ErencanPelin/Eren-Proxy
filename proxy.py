@@ -4,6 +4,7 @@ from urllib.parse import urlsplit
 HOST = "10.77.0.1"
 PORT = 8080
 MAX_BODY_SIZE = 1024 * 1024  # 1 MB
+CLIENT_TIMEOUT = 10  # seconds
 
 server = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
 server.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
@@ -12,6 +13,15 @@ server.bind((HOST, PORT))
 server.listen()
 
 print(f"Listening on {HOST}:{PORT}")
+
+class RequestTimeout(Exception):
+    pass
+
+def receive_client_data(connection, size):
+    try:
+        return connection.recv(size)
+    except socket.timeout as e:
+        raise RequestTimeout("Client request timed out") from e
 
 def read_chunked_body(connection, initial_data, max_body_size):
     buffered = bytearray(initial_data)
@@ -30,7 +40,7 @@ def read_chunked_body(connection, initial_data, max_body_size):
             if len(buffered) > 8192:
                 raise ValueError("Chunk line too large")
 
-            chunk = connection.recv(4096)
+            chunk = receive_client_data(connection, 4096)
 
             if not chunk:
                 raise ValueError("Incomplete chunked body")
@@ -39,7 +49,8 @@ def read_chunked_body(connection, initial_data, max_body_size):
 
     def read_exactly(length):
         while len(buffered) < length:
-            chunk = connection.recv(
+            chunk = receive_client_data(
+                connection,
                 min(4096, length - len(buffered))
             )
 
@@ -111,11 +122,13 @@ while True:
     print(f"\nConnection received from {address}")
 
     try:
+        connection.settimeout(CLIENT_TIMEOUT)
+
         # 1. Read the complete HTTP request headers
         request_data = b""
 
         while b"\r\n\r\n" not in request_data:
-            chunk = connection.recv(4096)
+            chunk = receive_client_data(connection, 4096)
 
             if not chunk:
                 break
@@ -215,7 +228,8 @@ while True:
                 raise ValueError("Unexpected data after request body")
 
             while len(body) < content_length:
-                chunk = connection.recv(
+                chunk = receive_client_data(
+                    connection,
                     min(4096, content_length - len(body))
                 )
 
@@ -247,7 +261,8 @@ while True:
             raise ValueError("Unexpected data after request body")
 
         while len(body) < content_length:
-            chunk = connection.recv(
+            chunk = receive_client_data(
+                connection,
                 min(4096, content_length - len(body))
             )
 
@@ -351,7 +366,17 @@ while True:
                 connection.sendall(response)
 
             print("Response relayed successfully")
+    except RequestTimeout as e:
+        print (f"Request timeout: {e}")
 
+        try:
+            connection.sendall(
+                b"HTTP/1.1 408 Request Timeout\r\n"
+                b"Content-Length: 0\r\n"
+                b"Connection: close\r\n\r\n"
+            )
+        except OSError:
+            pass
     except NotImplementedError as exc:
         print(f"Not implemented: {exc}")
         body = b"Method or feature not supported"
@@ -392,3 +417,6 @@ while True:
             + b"Connection: close\r\n\r\n"
             + body
         )
+    finally:
+        connection.close()
+        print(f"Connection closed for {address}")
