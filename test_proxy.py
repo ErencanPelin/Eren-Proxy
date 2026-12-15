@@ -1,7 +1,8 @@
 import socket
 import unittest
+from unittest.mock import Mock
 
-from proxy import handle_client
+from proxy import handle_client, parse_request_headers, read_headers
 
 
 class ProxyTests(unittest.TestCase):
@@ -40,4 +41,53 @@ class ProxyTests(unittest.TestCase):
 
         self.assertTrue(
             response.startswith(b"HTTP/1.1 400 ")
+        )
+
+    def test_unsupported_method(self):
+        response = self.exchange(
+            b"PUT http://10.77.0.10:8000/ HTTP/1.1\r\n"
+            b"Host: 10.77.0.10:8000\r\n"
+            b"Content-Length: 0\r\n"
+            b"\r\n"
+        )
+
+        self.assertTrue(
+            response.startswith(b"HTTP/1.1 501 ")
+        )
+
+
+class HeaderTests(unittest.TestCase):
+    def test_split_delimiter(self):
+        connection = Mock()
+
+        head = b"POST / HTTP/1.1\r\nContent-Length: 5"
+
+        connection.recv.side_effect = [
+            head + b"\r\n\r",
+            b"\nHe"
+        ]
+
+        self.assertEqual(
+            read_headers(connection),
+            (head, b"He")
+        )
+
+    def test_repeated_fields(self):
+        head = (
+            b"GET / HTTP/1.1\r\n"
+            b"X-Lab: one\r\n"
+            b"X-Lab: two"
+        )
+
+        self.assertEqual(
+            parse_request_headers(head),
+            (
+                "GET",
+                "/",
+                "HTTP/1.1",
+                [
+                    ("X-Lab", "one"),
+                    ("X-Lab", "two")
+                ]
+            )
         )

@@ -7,6 +7,9 @@ PORT = 8080
 MAX_BODY_SIZE = 1024 * 1024  # 1 MB
 CLIENT_TIMEOUT = 10  # seconds
 HEADER_DEADLINE = 15
+EOH_EXPRESSION = b"\r\n\r\n"
+EOL_EXPRESSION = "\r\n"
+ALLOWED_METHODS = {"GET", "POST"}
 
 class RequestTimeout(Exception):
     pass
@@ -115,62 +118,11 @@ def handle_client(connection, address):
     try:
         connection.settimeout(CLIENT_TIMEOUT)
 
-        # 1. Read the complete HTTP request headers
-        deadline = time.monotonic() + HEADER_DEADLINE
-        request_data = b""
+        header_data, body = read_headers(connection)
 
-        while b"\r\n\r\n" not in request_data:
-            remaining = deadline - time.monotonic()
+        method, target, version, headers = parse_request_headers(header_data)
 
-            if remaining <= 0:
-                raise RequestTimeout("Header deadline exceeded")
-
-            connection.settimeout(min(CLIENT_TIMEOUT, remaining))
-
-            try:            
-                chunk = receive_client_data(connection, 4096)
-            finally:
-                connection.settimeout(CLIENT_TIMEOUT)
-
-            if time.monotonic() >= deadline:
-                raise RequestTimeout("Header deadline exceeded")
-
-            if not chunk:
-                break
-
-            request_data += chunk
-
-            if len(request_data) > 65536:
-                raise ValueError("Request headers too large")
-
-        if b"\r\n\r\n" not in request_data:
-            raise ValueError("Incomplete HTTP request")
-
-        # 2. Split headers and body
-        header_data, body = request_data.split(b"\r\n\r\n", 1)
-
-        lines = header_data.decode("iso-8859-1").split("\r\n")
-
-        method, target, version = lines[0].split(" ", 2)
-
-        print(f"Method: {method}")
-        print(f"Target: {target}")
-
-        if method not in ("GET", "POST"):
-            raise NotImplementedError(
-                f"Method {method} is not supported"
-            )
-
-        # 3. Parse incoming headers
-        headers = []
-
-        for line in lines[1:]:
-            name, separator, value = line.partition(":")
-
-            if not separator or not name.strip():
-                raise ValueError("Malformed HTTP header")
-
-            headers.append((name.strip(), value.strip()))
+        print(f"Received {method} request for {target}")
 
         content_lengths = [
             value for name, value in headers
@@ -393,6 +345,63 @@ def handle_client(connection, address):
     finally:
         connection.close()
         print(f"Connection closed for {address}")
+
+
+def read_headers(connection):
+    deadline = time.monotonic() + HEADER_DEADLINE
+    request_data = b""
+
+    while EOH_EXPRESSION not in request_data:
+        remaining = deadline - time.monotonic()
+
+        if remaining <= 0:
+            raise RequestTimeout("Header deadline exceeded")
+
+        connection.settimeout(min(CLIENT_TIMEOUT, remaining))
+
+        try:
+            chunk = receive_client_data(connection, 4096)
+        finally:
+            connection.settimeout(CLIENT_TIMEOUT)
+
+        if time.monotonic() >= deadline:
+            raise RequestTimeout("Header deadline exceeded")
+
+        if not chunk:
+            break
+
+        request_data += chunk
+
+        if len(request_data) > 65536:
+            raise ValueError("Request headers too large")
+    
+    if EOH_EXPRESSION not in request_data:
+        raise ValueError("Incomplete HTTP request")
+
+    header_data, body = request_data.split(EOH_EXPRESSION, 1)
+
+    return header_data, body
+
+
+def parse_request_headers(header_data):
+    lines = header_data.decode("iso-8859-1").split(EOL_EXPRESSION)
+
+    method, target, version = lines[0].split(" ", 2)
+
+    if method not in ALLOWED_METHODS:
+        raise ValueError(f"Method {method} is not supported")
+
+    headers = []
+
+    for line in lines[1:]:
+        name, separator, value = line.partition(":")
+
+        if not separator or not name.strip():
+            raise ValueError("Malformed HTTP header")
+
+        headers.append((name.strip(), value.strip()))
+
+    return method, target, version, headers
 
 
 def main():
