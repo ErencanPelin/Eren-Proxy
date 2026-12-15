@@ -8,14 +8,6 @@ MAX_BODY_SIZE = 1024 * 1024  # 1 MB
 CLIENT_TIMEOUT = 10  # seconds
 HEADER_DEADLINE = 15
 
-server = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-server.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-
-server.bind((HOST, PORT))
-server.listen()
-
-print(f"Listening on {HOST}:{PORT}")
-
 class RequestTimeout(Exception):
     pass
 
@@ -118,11 +110,8 @@ def read_chunked_body(connection, initial_data, max_body_size):
 
     return bytes(raw_body)
 
-while True:
-    connection, address = server.accept()
-
+def handle_client(connection, address):
     print(f"\nConnection received from {address}")
-
     try:
         connection.settimeout(CLIENT_TIMEOUT)
 
@@ -404,3 +393,19 @@ while True:
     finally:
         connection.close()
         print(f"Connection closed for {address}")
+
+
+def main():
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as server:
+        server.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        server.bind((HOST, PORT))
+        server.listen(5)
+
+        print(f"Listening on {HOST}:{PORT}")
+
+        while True:
+            connection, address = server.accept()
+            handle_client(connection, address)
+
+if __name__ == "__main__":
+    main()
