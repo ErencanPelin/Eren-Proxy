@@ -2,6 +2,7 @@ import time
 import socket
 from http import HTTPStatus
 from urllib.parse import urlsplit
+from dataclasses import dataclass
 
 HTTP_VERSION = "HTTP/1.1"
 HOST = "10.77.0.1"
@@ -12,6 +13,13 @@ HEADER_DEADLINE = 15
 EOH_EXPRESSION = b"\r\n\r\n"
 EOL_EXPRESSION = "\r\n"
 ALLOWED_METHODS = {"GET", "POST"}
+
+@dataclass(frozen=True)
+class RequestHead:
+    method: str
+    target: str
+    version: str
+    headers: tuple[tuple[str, str], ...]
 
 class RequestTimeout(Exception):
     pass
@@ -122,17 +130,17 @@ def handle_client(connection, address):
 
         header_data, body = read_headers(connection)
 
-        method, target, version, headers = parse_request_headers(header_data)
+        request = parse_request_headers(header_data)
 
-        print(f"Received {method} request for {target}")
+        print(f"Received {request.method} request for {request.target}")
 
         content_lengths = [
-            value for name, value in headers
+            value for name, value in request.headers
             if name.lower() == "content-length"
         ]
 
         transfer_encodings = [
-            value for name, value in headers
+            value for name, value in request.headers
             if name.lower() == "transfer-encoding"
         ]
 
@@ -201,7 +209,7 @@ def handle_client(connection, address):
         print(f"Received body: {len(body)} bytes")
 
         # 6. Extract destination URL
-        parsed = urlsplit(target)
+        parsed = urlsplit(request.target)
 
         if parsed.scheme != "http" or not parsed.hostname:
             raise ValueError("Invalid HTTP destination")
@@ -221,7 +229,7 @@ def handle_client(connection, address):
         # 7. Remove hop-by-hop headers
         connection_tokens = {
             token.strip().lower()
-            for name, value in headers
+            for name, value in request.headers
             if name.lower() == "connection"
             for token in value.split(",")
         }
@@ -238,11 +246,11 @@ def handle_client(connection, address):
 
         # 8. Reconstruct the HTTP request
         forwarded_headers = [
-            f"{method} {path} {HTTP_VERSION}",
+            f"{request.method} {path} {HTTP_VERSION}",
             f"Host: {host}:{port}"
         ]
 
-        for name, value in headers:
+        for name, value in request.headers:
             lower_name = name.lower()
 
             if lower_name in hop_by_hop or lower_name in (
@@ -367,7 +375,7 @@ def read_headers(connection):
     return header_data, body
 
 
-def parse_request_headers(header_data):
+def parse_request_headers(header_data) -> RequestHead:
     lines = header_data.decode("iso-8859-1").split(EOL_EXPRESSION)
 
     method, target, version = lines[0].split(" ", 2)
@@ -385,7 +393,12 @@ def parse_request_headers(header_data):
 
         headers.append((name.strip(), value.strip()))
 
-    return method, target, version, headers
+    return RequestHead(
+        method=method,
+        target=target,
+        version=version,
+        headers=tuple(headers),
+)
 
 
 def build_error_response(status: HTTPStatus, body: bytes = b"") -> bytes:

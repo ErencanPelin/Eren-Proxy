@@ -84,16 +84,17 @@ class HeaderTests(unittest.TestCase):
             b"X-Lab: two"
         )
 
+        request = parse_request_headers(head)
+
+        self.assertEqual(request.method, "GET")
+        self.assertEqual(request.target, "/")
+        self.assertEqual(request.version, "HTTP/1.1")
+
         self.assertEqual(
-            parse_request_headers(head),
+            request.headers,
             (
-                "GET",
-                "/",
-                "HTTP/1.1",
-                [
-                    ("X-Lab", "one"),
-                    ("X-Lab", "two")
-                ]
+                ("X-Lab", "one"),
+                ("X-Lab", "two"),
             )
         )
 
