@@ -3,7 +3,7 @@ import unittest
 from unittest.mock import Mock
 from http import HTTPStatus
 
-from proxy import handle_client, parse_request_headers, read_headers, build_error_response
+from proxy import handle_client, parse_request_headers, read_headers, build_error_response, BodyFraming, determine_body_framing, MAX_BODY_SIZE
 
 
 class ProxyTests(unittest.TestCase):
@@ -108,3 +108,51 @@ class ErrorResponseTests(unittest.TestCase):
             b"Connection: close\r\n\r\n"
             b"caf\xc3\xa9"
         ))
+
+class FramingTests(unittest.TestCase):
+
+    def test_valid(self):
+        cases = [
+            (
+                (),
+                BodyFraming.NONE,
+                0
+            ),
+            (
+                (("Content-Length", "0"),),
+                BodyFraming.CONTENT_LENGTH,
+                0
+            ),
+            (
+                (("content-length", "5"),),
+                BodyFraming.CONTENT_LENGTH,
+                5
+            ),
+            (
+                (("Transfer-Encoding", "Chunked"),),
+                BodyFraming.CHUNKED,
+                None
+            ),
+        ]
+
+        for headers, kind, length in cases:
+            with self.subTest(headers=headers):
+                self.assertEqual(
+                    determine_body_framing(headers),
+                    (kind, length)
+                )
+
+    def test_invalid(self):
+        cl = ("Content-Length", "5")
+
+        cases = [
+            (cl, cl),
+            (cl, ("Transfer-Encoding", "chunked")),
+            (("Content-Length", "-1"),),
+            (("Content-Length", str(MAX_BODY_SIZE + 1)),),
+        ]
+
+        for headers in cases:
+            with self.subTest(headers=headers):
+                with self.assertRaises(ValueError):
+                    determine_body_framing(headers)

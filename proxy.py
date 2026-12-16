@@ -3,6 +3,7 @@ import socket
 from http import HTTPStatus
 from urllib.parse import urlsplit
 from dataclasses import dataclass
+from enum import Enum, auto
 
 HTTP_VERSION = "HTTP/1.1"
 HOST = "10.77.0.1"
@@ -20,6 +21,11 @@ class RequestHead:
     target: str
     version: str
     headers: tuple[tuple[str, str], ...]
+
+class BodyFraming(Enum):
+    NONE = auto()
+    CONTENT_LENGTH = auto()
+    CHUNKED = auto()
 
 class RequestTimeout(Exception):
     pass
@@ -123,6 +129,56 @@ def read_chunked_body(connection, initial_data, max_body_size):
 
     return bytes(raw_body)
 
+
+def determine_body_framing(headers) -> tuple[BodyFraming, int | None]:
+    lengths = [
+        value for name, value in headers
+        if name.lower() == "content-length"
+    ]
+
+    encodings = [
+        value for name, value in headers
+        if name.lower() == "transfer-encoding"
+    ]
+
+    if encodings and lengths:
+        raise ValueError(
+            "Cannot accept both Transfer-Encoding and Content-Length"
+        )
+
+    if encodings:
+        codings = [
+            coding.strip().lower()
+            for value in encodings
+            for coding in value.split(",")
+        ]
+
+        if codings != ["chunked"]:
+            raise NotImplementedError(
+                "Only chunked transfer encoding is supported"
+            )
+
+        return BodyFraming.CHUNKED, None
+
+    if not lengths:
+        return BodyFraming.NONE, 0
+
+    if len(lengths) > 1:
+        raise ValueError("Duplicate Content-Length headers")
+
+    raw = lengths[0]
+
+    if not raw.isascii() or not raw.isdecimal():
+        raise ValueError("Invalid Content-Length")
+
+    length = int(raw)
+
+    if length > MAX_BODY_SIZE:
+        raise ValueError("Request body too large")
+
+    return BodyFraming.CONTENT_LENGTH, length
+
+
 def handle_client(connection, address):
     print(f"\nConnection received from {address}")
     try:
@@ -134,64 +190,11 @@ def handle_client(connection, address):
 
         print(f"Received {request.method} request for {request.target}")
 
-        content_lengths = [
-            value for name, value in request.headers
-            if name.lower() == "content-length"
-        ]
+        framing, content_length = determine_body_framing(request.headers)
 
-        transfer_encodings = [
-            value for name, value in request.headers
-            if name.lower() == "transfer-encoding"
-        ]
-
-        # 4. Determine request body length
-        if transfer_encodings and content_lengths:
-            raise ValueError(
-                "Cannot accept both Transfer-Encoding and Content-Length"
-            )
-
-        has_transfer_encoding = False
-        has_content_length = False
-
-        if transfer_encodings:
-            codings = [
-                coding.strip().lower()
-                for value in transfer_encodings
-                for coding in value.split(",")
-            ]
-
-            if codings != ["chunked"]:
-                raise NotImplementedError(
-                    "Only chunked transfer encoding is supported"
-                )
-
-            body = read_chunked_body(
-                connection,
-                body,
-                MAX_BODY_SIZE
-            )
-
-            has_transfer_encoding = True
-
+        if framing is BodyFraming.CHUNKED:
+            body = read_chunked_body(connection, body, MAX_BODY_SIZE)
         else:
-            if len(content_lengths) > 1:
-                raise ValueError("Duplicate Content-Length headers")
-
-            has_content_length = bool(content_lengths)
-
-            if has_content_length:
-                raw_length = content_lengths[0]
-
-                if not raw_length.isascii() or not raw_length.isdecimal():
-                    raise ValueError("Invalid Content-Length")
-
-                content_length = int(raw_length)
-            else:
-                content_length = 0
-
-            if content_length > MAX_BODY_SIZE:
-                raise ValueError("Request body too large")
-
             if len(body) > content_length:
                 raise ValueError("Unexpected data after request body")
 
@@ -261,12 +264,12 @@ def handle_client(connection, address):
 
             forwarded_headers.append(f"{name}: {value}")
 
-        if has_content_length:
+        if framing is BodyFraming.CONTENT_LENGTH:
             forwarded_headers.append(
                 f"Content-Length: {content_length}"
             )
         
-        if has_transfer_encoding:
+        if framing is BodyFraming.CHUNKED:
             forwarded_headers.append(
                 "Transfer-Encoding: chunked"
             )
